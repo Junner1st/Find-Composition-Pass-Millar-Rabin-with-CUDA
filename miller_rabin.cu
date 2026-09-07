@@ -160,9 +160,20 @@ template<int K> struct Montgomery {
 };
 
 constexpr uint32_t STEP=4620; // 2^2 * 3 * 5 * 7 * 11.
-constexpr int BASE_COUNT=5;
-__device__ __constant__ uint32_t BASES[BASE_COUNT]={2,3,5,7,11};
+// Edit only this list and rebuild; count, device storage, and output follow it.
+constexpr uint32_t BASES[]={2,3,5,7,11};
+constexpr int BASE_COUNT=int(sizeof(BASES)/sizeof(BASES[0]));
+constexpr bool valid_bases() {
+    for (uint32_t base:BASES) if (base<2) return false;
+    return BASE_COUNT>0;
+}
+static_assert(valid_bases(),"BASES must contain at least one uint32_t base >= 2");
+__device__ __constant__ uint32_t DEVICE_BASES[BASE_COUNT];
 __device__ __constant__ uint32_t SIEVE[1024];
+static_assert(sizeof(BASES)+sizeof(SIEVE)<=64*1024,
+              "Base and sieve tables exceed CUDA constant memory");
+// STEP stays fixed so existing candidate indices keep their meaning.
+// Its residue heuristic targets 3,5,7,11; other bases are still checked exactly.
 
 HD Factor make_m(const Factor& origin, uint64_t index) {
     Factor offset{}; offset.v[0]=uint32_t(index); offset.v[1]=uint32_t(index>>32);
@@ -226,7 +237,7 @@ __global__ void search_kernel(Factor origin, const uint64_t* queue, uint32_t cou
             if (ctx.signature(2,fd,fs)<0) { ok=false; break; }
             for (int b=0; b<BASE_COUNT; ++b) {
                 // Use the FULL exponent d, even if a factor is only probable prime.
-                int sig=ctx.signature(BASES[b],d,s);
+                int sig=ctx.signature(DEVICE_BASES[b],d,s);
                 if (sig<0 || (f && sig!=expected[b])) { ok=false; break; }
                 expected[b]=sig;
             }
@@ -275,7 +286,7 @@ int main(int argc, char** argv) {
     Factor origin{}; origin.v[5]=1u<<7; // 2^167.
     uint32_t rem=remainder(origin,STEP);
     Factor delta{}; delta.v[0]=(2310+STEP-rem)%STEP; add(origin,delta);
-    // m == 2310 (mod 4620): v2(m)=1; all odd bases divide m.
+    // m == 2310 (mod 4620): v2(m)=1; 3,5,7,11 divide m.
     std::vector<uint32_t> primes;
     for (uint32_t p=13; p<4096; p+=2) {
         bool prime=true;
@@ -284,12 +295,16 @@ int main(int argc, char** argv) {
     }
     if (primes.size()>1024) { std::fprintf(stderr,"Sieve table too large\n"); return 1; }
     CUDA(cudaMemcpyToSymbol(SIEVE,primes.data(),primes.size()*sizeof(uint32_t)));
+    CUDA(cudaMemcpyToSymbol(DEVICE_BASES,BASES,sizeof(BASES)));
     int device=0; CUDA(cudaGetDevice(&device));
     cudaDeviceProp prop{}; CUDA(cudaGetDeviceProperties(&prop,device));
     int active=0; CUDA(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&active,search_kernel,threads,0));
     if (!active) { std::fprintf(stderr,"No resident blocks for this configuration\n"); return 1; }
     int blocks=prop.multiProcessorCount*active*4;
-    std::fprintf(stderr,"GPU=%s blocks=%d threads=%d; bases=2,3,5,7,11\n",prop.name,blocks,threads);
+    std::fprintf(stderr,"GPU=%s blocks=%d threads=%d; bases=",prop.name,blocks,threads);
+    for (int b=0; b<BASE_COUNT; ++b)
+        std::fprintf(stderr,"%s%u",b?",":"",BASES[b]);
+    std::fprintf(stderr,"\n");
     uint64_t* queue=nullptr; uint32_t* size=nullptr; int* found=nullptr; Hit* hit=nullptr;
     CUDA(cudaMalloc(&queue,size_t(batch)*sizeof(uint64_t)));
     CUDA(cudaMalloc(&size,sizeof(uint32_t)));
@@ -325,7 +340,10 @@ int main(int argc, char** argv) {
                 if (f) std::printf(",");
                 std::printf("\""); print_hex(make_factor(h.m,6*(f+1))); std::printf("\"");
             }
-            std::printf("],\"bases\":[2,3,5,7,11]}\n");
+            std::printf("],\"bases\":[");
+            for (int b=0; b<BASE_COUNT; ++b)
+                std::printf("%s%u",b?",":"",BASES[b]);
+            std::printf("]}\n");
             success=true; break;
         }
     }
