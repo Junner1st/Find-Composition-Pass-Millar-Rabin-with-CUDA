@@ -27,7 +27,7 @@ def millar_rabin_test(n, bases):
     return all(math.gcd(a, n) == 1 and signature(n, a, d, s) >= 0 for a in bases)
 
 
-def verify(record):
+def verify(record, bases):
     n, m = int(record["n"], 0), int(record["m"], 0)
     factors = [int(p, 0) for p in record["factors"]]
     if factors != [k * m + 1 for k in (6, 12, 18)]:
@@ -36,17 +36,17 @@ def verify(record):
         raise ValueError("Invalid compositeness certificate")
     if n.bit_length() != 512:
         raise ValueError("Expected exactly 512 bits")
-    bases = [2, 3, 5, 7, 11]
     if record["bases"] != bases or not millar_rabin_test(n, bases):
         raise ValueError("Full-modulus Miller-Rabin verification failed")
-    return n
+    return n, bases
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("result", help="JSON output file from miller_rabin")
     args = parser.parse_args()
+    bases = [2, 3, 5, 7, 11]
     with open(args.result, encoding="utf-8") as stream:
-        value = verify(json.load(stream))
-    print("Verified: exactly 512 bits, composite by factorization, passes bases 2,3,5,7,11.")
+        value = verify(json.load(stream), bases)
+    print(f"Verified: exactly 512 bits, composite by factorization, passes bases {bases}.")
     print(value)
