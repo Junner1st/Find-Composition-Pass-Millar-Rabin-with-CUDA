@@ -1,56 +1,52 @@
-from Crypto.Util.number import getPrime, size, GCD, isPrime
-from Crypto.Random.random import randrange
-from concurrent.futures import ProcessPoolExecutor, as_completed
+"""Independent verification of GPU output using Python's arbitrary-precision pow."""
+import argparse
+import json
+import math
 
-SIZE = 512
+
+def signature(n, a, d, s):
+    x = pow(a, d, n)
+    if x == 1:
+        return 0
+    for r in range(s):
+        if x == n - 1:
+            return r + 1
+        if x == 1:
+            return -1
+        x = x * x % n
+    return -1
+
 
 def millar_rabin_test(n, bases):
-    def is_strong_pseudoprime(n, a):
-        if n < 2:
-            return False
-        # write n-1 = 2^s * d with d odd
-        d = n - 1
-        s = 0
-        while d % 2 == 0:
-            d //= 2
-            s += 1
-        x = pow(a, d, n)
-        if x == 1 or x == n-1:
-            return True
-        for _ in range(s-1):
-            x = (x * x) % n
-            if x == n-1:
-                return True
-        return False
-
-    for a in bases:
-        if GCD(a, n) != 1:
-            return False
-        if not is_strong_pseudoprime(n, a):
-            return False
-    return True
-
-def construct_smooth_p_worker(bases: list) -> int:
-    while True:
-        p = 2
-        while size(p) < SIZE:
-            p *= getPrime(randrange(3, 12))
-        if millar_rabin_test(p, bases):
-            return p
-
-def construct_smooth_p_parallel(bases: list, workers: int = 25) -> int:
-    with ProcessPoolExecutor(max_workers=workers) as executor:
-        futures = [executor.submit(construct_smooth_p_worker, bases) for _ in range(workers)]
-        for future in as_completed(futures):
-            result = future.result()
-            # Cancel other futures
-            for f in futures:
-                f.cancel()
-            return result
-
-if __name__=="__main__":
-    bases = [2, 3, 5, 7]
-    print(construct_smooth_p_parallel(bases, workers=28))
+    """Keep the original public function name; reject non-coprime bases."""
+    if n < 3 or n % 2 == 0:
+        return n == 2
+    d = n - 1
+    s = (d & -d).bit_length() - 1
+    d >>= s
+    return all(math.gcd(a, n) == 1 and signature(n, a, d, s) >= 0 for a in bases)
 
 
-#### This gonna take forever ####
+def verify(record):
+    n, m = int(record["n"], 0), int(record["m"], 0)
+    factors = [int(p, 0) for p in record["factors"]]
+    if factors != [k * m + 1 for k in (6, 12, 18)]:
+        raise ValueError("Factor construction mismatch")
+    if m <= 0 or not all(1 < p < n for p in factors) or math.prod(factors) != n:
+        raise ValueError("Invalid compositeness certificate")
+    if n.bit_length() != 512:
+        raise ValueError("Expected exactly 512 bits")
+    bases = [2, 3, 5, 7, 11]
+    if record["bases"] != bases or not millar_rabin_test(n, bases):
+        raise ValueError("Full-modulus Miller-Rabin verification failed")
+    return n
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("result", help="JSON output file from miller_rabin")
+    args = parser.parse_args()
+    with open(args.result, encoding="utf-8") as stream:
+        value = verify(json.load(stream))
+    print("Verified: exactly 512 bits, composite by factorization, passes bases 2,3,5,7,11.")
+    print(value)
