@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 // Build: nvcc -O3 -std=c++17 -arch=sm_89 -Xptxas=-v -o miller_rabin miller_rabin.cu
 #include <cuda_runtime.h>
 #include <cstdint>
